@@ -1,0 +1,117 @@
+# Push a tag like v0.1.0 and this makes a draft release with all the installers.
+# Running it by hand only builds them.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ffmpeg:
+    strategy:
+      matrix:
+        include:
+          - { target: x86_64-pc-windows-msvc, os: ubuntu-22.04 }
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-22.04 }
+          - { target: aarch64-apple-darwin, os: macos-15 }
+          - { target: x86_64-apple-darwin, os: macos-15-intel }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nasm ninja-build zlib1g-dev libz-mingw-w64-dev gcc-mingw-w64-x86-64
+          pip3 install meson
+      - if: runner.os == 'macOS'
+        run: brew install nasm meson ninja pkgconf
+      - run: scripts/build-ffmpeg.sh ${{ matrix.target }}
+      - run: tar cf ffmpeg.tar -C src-tauri binaries
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ffmpeg-${{ matrix.target }}
+          path: ffmpeg.tar
+      # ffmpeg is GPL, so its source goes next to the downloads.
+      - if: matrix.target == 'x86_64-unknown-linux-gnu'
+        run: tar cf ffmpeg-source.tar -C src-tauri/target/ffmpeg sources -C "$PWD" scripts/build-ffmpeg.sh
+      - if: matrix.target == 'x86_64-unknown-linux-gnu'
+        uses: actions/upload-artifact@v7
+        with:
+          name: download-source
+          path: ffmpeg-source.tar
+
+  app:
+    needs: ffmpeg
+    strategy:
+      matrix:
+        include:
+          - { target: x86_64-pc-windows-msvc, os: windows-2025, name: windows }
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-22.04, name: linux }
+          - { target: aarch64-apple-darwin, os: macos-15, name: mac }
+          - { target: x86_64-apple-darwin, os: macos-15-intel, name: mac-intel }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev patchelf
+      - uses: actions/download-artifact@v8
+        with:
+          name: ffmpeg-${{ matrix.target }}
+      - run: tar xf ffmpeg.tar -C src-tauri
+      - run: npm ci
+
+      # The tests use ffmpeg from PATH, so give them the one that ships.
+      - name: test
+        run: |
+          mkdir bin
+          for tool in ffmpeg ffprobe; do
+            for file in src-tauri/binaries/smolsend-"$tool"-*; do
+              case $file in *.exe) cp "$file" bin/$tool.exe ;; *) cp "$file" bin/$tool ;; esac
+            done
+          done
+          export PATH="$PWD/bin:$PATH"
+          cargo test --release --manifest-path src-tauri/Cargo.toml
+
+      - run: npm run tauri build -- --config src-tauri/tauri.release.json
+
+      # Same names every time, so the website can link to the latest one.
+      - name: collect
+        env:
+          NAME: ${{ matrix.name }}
+        run: |
+          mkdir downloads
+          for file in src-tauri/target/release/bundle/{nsis,dmg,appimage,deb}/smolsend*.*; do
+            [ -f "$file" ] && cp "$file" "downloads/smolsend-$NAME.${file##*.}"
+          done
+          ls -lh downloads
+      - uses: actions/upload-artifact@v7
+        with:
+          name: download-${{ matrix.name }}
+          path: downloads
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: app
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: download-*
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" ./* --draft --title "smolsend ${GITHUB_REF_NAME#v}" --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}
