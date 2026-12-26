@@ -1,8 +1,8 @@
 [package]
 name = "smolsend"
 version = "0.1.0"
-description = "Makes a video small enough to send"
-authors = ["wermisek"]
+description = "Makes files small enough to send"
+authors = ["wermis"]
 license = "MIT"
 edition = "2024"
 

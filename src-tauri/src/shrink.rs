@@ -418,8 +418,13 @@ fn run(job: &Job, mut command: Command, progress: impl Fn(f64)) -> Result<(), St
 }
 
 fn tool(name: &str) -> Command {
+    // Releases bring their own ffmpeg, during development it's the one you have installed.
+    let bundled = std::env::current_exe()
+        .map(|exe| exe.with_file_name(format!("smolsend-{name}{}", std::env::consts::EXE_SUFFIX)))
+        .ok()
+        .filter(|path| path.exists());
     #[allow(unused_mut)]
-    let mut command = Command::new(name);
+    let mut command = Command::new(bundled.unwrap_or_else(|| name.into()));
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
