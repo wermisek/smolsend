@@ -13,6 +13,7 @@ permissions:
 jobs:
   ffmpeg:
     strategy:
+      fail-fast: false
       matrix:
         include:
           - { target: x86_64-pc-windows-msvc, os: ubuntu-22.04 }
@@ -28,7 +29,17 @@ jobs:
           sudo apt-get install -y nasm ninja-build zlib1g-dev libz-mingw-w64-dev gcc-mingw-w64-x86-64
           pip3 install meson
       - if: runner.os == 'macOS'
-        run: brew install nasm meson ninja pkgconf
+        run: pipx install meson
+      # Homebrew doesn't support Intel Macs anymore and takes an hour to build this.
+      - if: matrix.target == 'x86_64-apple-darwin'
+        run: |
+          curl -fLO --retry 3 https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/nasm-2.16.03.tar.xz
+          echo "1412a1c760bbd05db026b6c0d1657affd6631cd0a63cddb6f73cc6d4aa616148  nasm-2.16.03.tar.xz" | shasum -a 256 -c -
+          tar xf nasm-2.16.03.tar.xz
+          cd nasm-2.16.03
+          ./configure
+          make -j4 nasm
+          sudo cp nasm /usr/local/bin/
       - run: scripts/build-ffmpeg.sh ${{ matrix.target }}
       - run: tar cf ffmpeg.tar -C src-tauri binaries
       - uses: actions/upload-artifact@v7
@@ -47,6 +58,7 @@ jobs:
   app:
     needs: ffmpeg
     strategy:
+      fail-fast: false
       matrix:
         include:
           - { target: x86_64-pc-windows-msvc, os: windows-2025, name: windows }
