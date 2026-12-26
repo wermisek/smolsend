@@ -1,0 +1,6 @@
+{
+  "name": "smolsend",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./public" },
+  "routes": [{ "pattern": "smolsend.wermis.dev", "custom_domain": true }]
+}

@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>smolsend: make files small enough to send</title>
+    <meta name="description" content="A free, open source app that makes videos, photos and audio small enough for Discord, WhatsApp, Messenger and Gmail. Everything happens on your computer." />
+    <meta property="og:title" content="smolsend" />
+    <meta property="og:description" content="Too big for Discord? Not anymore." />
+    <meta property="og:image" content="https://smolsend.wermis.dev/og.png" />
+    <meta property="og:url" content="https://smolsend.wermis.dev/" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="logo.png" />
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="demo.js"></script>
+    <script type="module" src="drawings.js"></script>
+  </head>
+  <body>
+    <header>
+      <a class="brand" href="/"><img src="logo.png" width="40" height="40" alt="" />smolsend</a>
+      <a href="https://github.com/wermisek/smolsend">GitHub</a>
+    </header>
+
+    <main>
+      <section class="hero">
+        <div>
+          <h1>Too <em>big</em> for Discord? <span>Not anymore.</span></h1>
+          <p class="lead">
+            Drop in a video, photo or audio file, pick where you're sending it, and get a copy that
+            fits.
+          </p>
+          <a class="button" href="https://github.com/wermisek/smolsend">Get it on GitHub</a>
+          <p class="quiet">
+            Free and open source. It's early, so for now you build it yourself. Normal downloads for
+            Windows, macOS and Linux are next.
+          </p>
+        </div>
+
+        <form id="demo">
+          <div class="stage">
+            <div id="box" class="smol">
+              <svg class="face" viewBox="0 0 100 50" aria-hidden="true">
+                <g class="eyes">
+                  <circle cx="14" cy="16" r="9" />
+                  <circle cx="86" cy="16" r="9" />
+                </g>
+                <path class="mouth" d="M36 27q14 16 28 0" />
+              </svg>
+            </div>
+          </div>
+          <p class="sizes"><span id="before">60 MB →</span> <strong id="after">19.4 MB</strong></p>
+          <p id="verdict" role="status">
+            A phone video this long is about 60 MB. The copy for Discord stays in 1080p.
+          </p>
+          <label class="length">Video length <output id="time">40 s</output>
+            <input id="length" type="range" min="0" max="100" value="34" />
+          </label>
+          <fieldset>
+            <legend>Where are you sending it?</legend>
+            <label><input type="radio" name="app" value="20" checked /> Discord <small>20 MB</small></label>
+            <label><input type="radio" name="app" value="100" /> Messenger <small>100 MB</small></label>
+            <label><input type="radio" name="app" value="64" /> WhatsApp <small>64 MB</small></label>
+            <label><input type="radio" name="app" value="18" /> Gmail <small>18 MB</small></label>
+          </fieldset>
+        </form>
+      </section>
+
+      <section>
+        <h2>How it works</h2>
+        <p>
+          Apps have a size limit, so the question is how to spend it. A 20 MB copy of a 40 second
+          video gets half a megabyte for every second. That's plenty. Stretch the same 20 MB over
+          ten minutes and every second gets very little.
+        </p>
+        <dl>
+          <div>
+            <svg class="drawing" id="video" viewBox="0 0 480 240" aria-hidden="true"></svg>
+            <dt>Videos</dt>
+            <dd>
+              smolsend works out how much room each second has and lowers the resolution only when
+              it has to. Then it goes through the video twice: first to find the busy scenes, then
+              to give them more of the space. You get an MP4.
+            </dd>
+          </div>
+          <div>
+            <svg class="drawing" id="photo" viewBox="0 0 480 240" aria-hidden="true">
+              <rect class="limit" x="150" y="53" width="180" height="134" rx="18" />
+              <g class="picture">
+                <rect x="158" y="61" width="164" height="118" rx="12" />
+                <circle cx="282" cy="92" r="14" />
+                <path d="M170 167l38-50 26 32 18-20 34 38z" />
+              </g>
+            </svg>
+            <dt>Photos</dt>
+            <dd>
+              It saves the photo in the best quality that fits, and makes it smaller only if that
+              isn't enough. You get a JPG, or a WebP if the background is transparent.
+            </dd>
+          </div>
+          <div>
+            <svg class="drawing" id="audio" viewBox="0 0 480 240" aria-hidden="true"></svg>
+            <dt>Audio</dt>
+            <dd>
+              It picks the best MP3 quality that fits. Really long recordings switch to mono, so
+              voices stay clear.
+            </dd>
+          </div>
+        </dl>
+        <p>The original is never touched. The copy lands right next to it, with “smol” in the name.</p>
+      </section>
+
+      <section class="look">
+        <img src="app.png" width="1896" height="1240" loading="lazy" alt="The smolsend window with a 61.4 MB video, and the same video at 19.4 MB" />
+        <div>
+          <h2>Does it look worse?</h2>
+          <p>
+            A bit, sometimes. Short clips look pretty much the same. Squeeze ten minutes into 20 MB
+            and you will notice.
+          </p>
+          <p>
+            No app can get around that, but you can see what to expect with the slider at the top.
+            It uses the same math as the app.
+          </p>
+        </div>
+      </section>
+
+      <section>
+        <h2>Is it safe?</h2>
+        <p>Don't take my word for it, that's why the code is public.</p>
+        <ul>
+          <li><strong>Nothing gets uploaded.</strong> Your files are made smaller on your own computer.</li>
+          <li><strong>No account, no ads, no tracking.</strong> This page doesn't track you either.</li>
+          <li>
+            <strong>Your location stays private.</strong> Phones save where a video or photo was
+            taken. The copy doesn't have it.
+          </li>
+        </ul>
+        <p>
+          The actual shrinking is done by <a href="https://ffmpeg.org">ffmpeg</a>, a well known open
+          source tool. smolsend works out the right settings, so you don't have to.
+        </p>
+      </section>
+
+      <section>
+        <h2>Who makes it?</h2>
+        <p>
+          One person. I'm <a href="https://github.com/wermisek">wermis</a>, and I got tired of my
+          clips being too big. If something breaks, a limit is out of date or your app is missing,
+          <a href="https://github.com/wermisek/smolsend/issues">tell me on GitHub</a>.
+        </p>
+      </section>
+
+      <section class="end">
+        <h2>Go on, send it.</h2>
+        <a class="button" href="https://github.com/wermisek/smolsend">Get it on GitHub</a>
+        <div class="smol">
+          <svg class="face" viewBox="0 0 100 50" aria-hidden="true">
+            <g class="eyes">
+              <circle cx="14" cy="16" r="9" />
+              <circle cx="86" cy="16" r="9" />
+            </g>
+            <path class="mouth" d="M36 27q14 16 28 0" />
+          </svg>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <a href="https://github.com/wermisek/smolsend/blob/main/LICENSE">MIT license</a>
+      <span>Not affiliated with Discord, WhatsApp, Messenger or Gmail.</span>
+    </footer>
+  </body>
+</html>
