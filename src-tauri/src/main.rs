@@ -5,12 +5,12 @@ mod shrink;
 
 use std::path::PathBuf;
 
-use shrink::{Job, Shrunk, Video};
+use shrink::{Job, Media, Shrunk};
 use tauri::ipc::Channel;
 use tauri::{Manager, RunEvent, State};
 
 #[tauri::command(async)]
-fn probe(path: PathBuf) -> Result<Video, String> {
+fn probe(path: PathBuf) -> Result<Media, String> {
     shrink::probe(&path)
 }
 

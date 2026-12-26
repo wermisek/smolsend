@@ -6,11 +6,12 @@ const { revealItemInDir } = window.__TAURI__.opener;
 const { getCurrentWebview } = window.__TAURI__.webview;
 
 const VIDEO_TYPES = ["mp4", "mov", "mkv", "webm", "avi", "m4v", "wmv", "flv", "mpg", "mpeg", "ts", "3gp"];
+const PHOTO_TYPES = ["jpg", "jpeg", "png", "webp", "gif", "bmp", "tif", "tiff"];
 
 const $ = (id) => document.getElementById(id);
 
 let target = targets[0];
-let video = null; // { path, size } of the chosen file
+let file = null; // { path, size } of the chosen file
 let result = null; // { path, size } of the smaller copy
 let progress = null; // 0 to 1 while working
 
@@ -20,23 +21,23 @@ function megabytes(bytes) {
 
 function render() {
   const working = progress !== null;
-  const fits = video && video.size <= target.limit;
+  const fits = file && file.size <= target.limit;
 
   // The box covers the same share of the stage as the new file does of the old one.
-  let share = video ? 1 : 0;
-  if (working) share = 1 - progress * (1 - target.limit / video.size);
-  if (result) share = result.size / video.size;
+  let share = file ? 1 : 0;
+  if (working) share = 1 - progress * (1 - target.limit / file.size);
+  if (result) share = result.size / file.size;
   $("box").style.setProperty("--side", Math.sqrt(share));
 
-  if (video) {
-    $("label").textContent = working ? `${Math.floor(progress * 100)}%` : megabytes((result ?? video).size);
-    $("name").textContent = (result ?? video).path.split(/[\\/]/).pop();
+  if (file) {
+    $("label").textContent = working ? `${Math.floor(progress * 100)}%` : megabytes((result ?? file).size);
+    $("name").textContent = (result ?? file).path.split(/[\\/]/).pop();
   }
-  document.body.classList.toggle("has-video", Boolean(video));
+  document.body.classList.toggle("has-file", Boolean(file));
   $("stage").disabled = working;
   $("targets").disabled = working;
 
-  $("go").disabled = !video || (fits && !result);
+  $("go").disabled = !file || (fits && !result);
   $("go").textContent = result
     ? "Show in folder"
     : working
@@ -51,7 +52,7 @@ async function choose(path) {
   $("message").textContent = "";
   try {
     const { size } = await invoke("probe", { path });
-    video = { path, size };
+    file = { path, size };
     result = null;
   } catch (error) {
     $("message").textContent = error;
@@ -71,8 +72,8 @@ async function shrink() {
   progress = 0;
   render();
   try {
-    result = await invoke("shrink", { path: video.path, limit: target.limit, progress: channel });
-    $("message").textContent = `Down from ${megabytes(video.size)}. Saved next to the original.`;
+    result = await invoke("shrink", { path: file.path, limit: target.limit, progress: channel });
+    $("message").textContent = `Down from ${megabytes(file.size)}. Saved next to the original.`;
   } catch (error) {
     $("message").textContent = error;
   }
@@ -100,7 +101,7 @@ for (const option of targets) {
 }
 
 $("stage").addEventListener("click", async () => {
-  choose(await open({ filters: [{ name: "Video", extensions: VIDEO_TYPES }] }));
+  choose(await open({ filters: [{ name: "Videos and photos", extensions: [...VIDEO_TYPES, ...PHOTO_TYPES] }] }));
 });
 $("go").addEventListener("click", () => {
   if (result) revealItemInDir(result.path);

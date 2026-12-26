@@ -1,4 +1,4 @@
-//! Fits a video under a size limit with ffmpeg.
+//! Fits a video or a photo under a size limit with ffmpeg.
 
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -15,8 +15,9 @@ const MIN_VIDEO_BITRATE: f64 = 80_000.0;
 const BITS_PER_PIXEL: f64 = 0.04;
 
 #[derive(Debug, Clone, Serialize)]
-pub struct Video {
+pub struct Media {
     size: u64,
+    is_photo: bool,
     seconds: f64,
     width: u32,
     height: u32,
@@ -57,7 +58,7 @@ struct Plan {
     short_side: u32,
 }
 
-pub fn probe(path: &Path) -> Result<Video, String> {
+pub fn probe(path: &Path) -> Result<Media, String> {
     let output = tool("ffprobe")
         .args([
             "-v",
@@ -83,12 +84,17 @@ pub fn probe(path: &Path) -> Result<Video, String> {
     let seconds = info["format"]["duration"]
         .as_str()
         .and_then(|d| d.parse().ok());
+    // Photos open as "png_pipe", "webp_pipe" and so on, except for jpg which is "image2".
+    let format = info["format"]["format_name"].as_str().unwrap_or_default();
+    let is_photo = format == "image2" || format.ends_with("_pipe");
+    let seconds = if is_photo { Some(0.0) } else { seconds };
     let (Some(video), Some(seconds)) = (video, seconds) else {
-        return Err("This doesn't look like a video.".into());
+        return Err("This doesn't look like a video or a photo.".into());
     };
 
-    Ok(Video {
+    Ok(Media {
         size: fs::metadata(path).map_err(|e| e.to_string())?.len(),
+        is_photo,
         seconds,
         width: video["width"].as_u64().unwrap_or(0) as u32,
         height: video["height"].as_u64().unwrap_or(0) as u32,
@@ -102,7 +108,7 @@ pub fn probe(path: &Path) -> Result<Video, String> {
 
 /// Splits the size limit between picture and sound, and picks the largest
 /// resolution that still looks good at that bitrate.
-fn plan(video: &Video, limit: u64) -> Option<Plan> {
+fn plan(video: &Media, limit: u64) -> Option<Plan> {
     // The container itself takes a few percent.
     let total = limit as f64 * 8.0 * 0.97 / video.seconds;
     let audio_bitrate = if video.has_audio {
@@ -143,11 +149,14 @@ pub fn shrink(
     job.0.lock().unwrap().cancelled = false;
     let video = probe(path)?;
     if video.size <= limit {
-        return Err("This video is already small enough.".into());
+        return Err("This file is already small enough.".into());
+    }
+    if video.is_photo {
+        return shrink_photo(job, path, &video, limit, progress);
     }
     let plan = plan(&video, limit).ok_or("This video is too long to fit. Try cutting it first.")?;
 
-    let output = free_name(path);
+    let output = free_name(path, "mp4");
     let log = std::env::temp_dir().join(format!("smolsend-{}", std::process::id()));
     let result = encode(job, path, &output, &log, &video, plan, limit, progress);
 
@@ -160,6 +169,79 @@ pub fn shrink(
     result.map(|size| Shrunk { path: output, size })
 }
 
+/// Tries the best quality first. Once it would start to look bad, makes the photo smaller instead.
+fn shrink_photo(
+    job: &Job,
+    input: &Path,
+    photo: &Media,
+    limit: u64,
+    progress: impl Fn(f64),
+) -> Result<Shrunk, String> {
+    // jpg opens everywhere but can't be transparent. The scales are different too:
+    // jpg goes from 2 (best) to 31, webp from 100 (best) to 0.
+    let transparent = is_transparent(input)?;
+    let (extension, pixels, option, qualities) = if transparent {
+        ("webp", "yuva420p", "-quality", [95, 90, 82, 75])
+    } else {
+        ("jpg", "yuvj420p", "-q:v", [2, 3, 5, 8])
+    };
+    // The biggest side each format can store.
+    let longest = if transparent { 16_383.0 } else { 65_500.0 };
+    let start = (longest / f64::from(photo.width.max(photo.height))).min(1.0);
+
+    let output = free_name(input, extension);
+    let steps = [1.0, 0.8, 0.65, 0.5, 0.35, 0.25, 0.15].map(|step| step * start);
+    let attempts = steps
+        .iter()
+        .flat_map(|scale| qualities.map(|quality| (scale, quality)));
+    let total = steps.len() * qualities.len();
+
+    let mut result = Err("Could not get this photo under the limit.".into());
+    for (done, (scale, quality)) in attempts.enumerate() {
+        progress(done as f64 / total as f64);
+        let mut command = tool("ffmpeg");
+        command
+            .args(["-v", "error", "-nostdin", "-y", "-i"])
+            .arg(input)
+            .args(["-map", "0:v:0", "-frames:v", "1", "-update", "1"])
+            .args([
+                "-vf",
+                &format!("scale='max(1,trunc(iw*{scale}))':-1:flags=lanczos"),
+            ])
+            .args(["-pix_fmt", pixels, option, &quality.to_string()])
+            .arg(&output);
+        let size = run(job, command, |_| {})
+            .and_then(|()| fs::metadata(&output).map_err(|e| e.to_string()));
+        match size {
+            Ok(file) if file.len() > limit => continue,
+            Ok(file) => result = Ok(file.len()),
+            Err(error) => result = Err(error),
+        }
+        break;
+    }
+    if result.is_err() {
+        let _ = fs::remove_file(&output);
+    }
+    result.map(|size| Shrunk { path: output, size })
+}
+
+/// Plenty of screenshots have an alpha channel with nothing transparent in it, so look at the pixels.
+fn is_transparent(photo: &Path) -> Result<bool, String> {
+    let output = tool("ffmpeg")
+        .args(["-v", "error", "-nostdin", "-i"])
+        .arg(photo)
+        .args(["-frames:v", "1", "-vf"])
+        .arg(
+            "format=rgba,alphaextract,signalstats,metadata=print:key=lavfi.signalstats.YMIN:file=-",
+        )
+        .args(["-f", "null", "-"])
+        .output()
+        .map_err(|e| format!("Could not start ffmpeg: {e}"))?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let lowest = text.lines().find_map(|line| line.split_once("YMIN="));
+    Ok(lowest.is_some_and(|(_, alpha)| alpha.trim() != "255"))
+}
+
 /// Two passes: the first one finds the hard scenes, the second one spends more bits on them.
 #[allow(clippy::too_many_arguments)]
 fn encode(
@@ -167,7 +249,7 @@ fn encode(
     input: &Path,
     output: &Path,
     log: &Path,
-    video: &Video,
+    video: &Media,
     mut plan: Plan,
     limit: u64,
     progress: impl Fn(f64),
@@ -279,10 +361,10 @@ fn tool(name: &str) -> Command {
 }
 
 /// clip.mov -> clip-smol.mp4, or clip-smol-2.mp4 if that one is taken.
-fn free_name(path: &Path) -> PathBuf {
+fn free_name(path: &Path, extension: &str) -> PathBuf {
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-    let first = path.with_file_name(format!("{stem}-smol.mp4"));
-    let numbered = (2..).map(|n| path.with_file_name(format!("{stem}-smol-{n}.mp4")));
+    let first = path.with_file_name(format!("{stem}-smol.{extension}"));
+    let numbered = (2..).map(|n| path.with_file_name(format!("{stem}-smol-{n}.{extension}")));
     std::iter::once(first)
         .chain(numbered)
         .find(|p| !p.exists())
@@ -302,9 +384,10 @@ mod tests {
 
     const LIMIT: u64 = 20_000_000;
 
-    fn full_hd(seconds: f64) -> Video {
-        Video {
+    fn full_hd(seconds: f64) -> Media {
+        Media {
             size: 60_000_000,
+            is_photo: false,
             seconds,
             width: 1920,
             height: 1080,
@@ -323,7 +406,7 @@ mod tests {
 
     #[test]
     fn never_scales_up() {
-        let small = Video {
+        let small = Media {
             width: 320,
             height: 240,
             ..full_hd(1000.0)
@@ -334,6 +417,43 @@ mod tests {
     #[test]
     fn gives_up_on_very_long_videos() {
         assert_eq!(plan(&full_hd(7200.0), LIMIT), None);
+    }
+
+    #[test]
+    fn shrinks_photos_and_keeps_transparency() {
+        let folder = std::env::temp_dir().join(format!("smolsend-photos-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let job = Job::default();
+        let noise = "nullsrc=s=800x600,format=rgba,geq=r='random(1)*255':g='random(2)*255':b='random(3)*255'";
+        // The alpha channel is there in both, but only one of them uses it.
+        for (alpha, extension) in [("255", "jpg"), ("if(lt(X,400),0,255)", "webp")] {
+            let input = folder.join(format!("50% off {extension}.png"));
+            let made = tool("ffmpeg")
+                .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+                .arg(format!("{noise}:a='{alpha}'"))
+                .args(["-frames:v", "1", "-update", "1"])
+                .arg(&input)
+                .status()
+                .unwrap();
+            assert!(made.success());
+
+            // The second limit is too tight for the full resolution.
+            for (limit, full_size) in [(400_000, true), (30_000, false)] {
+                let small = shrink(&job, &input, limit, |_| {}).unwrap();
+                assert_eq!(small.path.extension().unwrap(), extension);
+                assert!(
+                    small.size <= limit && small.size == fs::metadata(&small.path).unwrap().len()
+                );
+                let after = probe(&small.path).unwrap();
+                assert!(after.is_photo);
+                assert_eq!(after.width == 800, full_size, "{} wide", after.width);
+                assert_eq!(is_transparent(&small.path).unwrap(), extension == "webp");
+            }
+            let before = fs::read_dir(&folder).unwrap().count();
+            assert!(shrink(&job, &input, 100, |_| {}).is_err());
+            assert_eq!(fs::read_dir(&folder).unwrap().count(), before);
+        }
+        fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

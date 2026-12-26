@@ -84,7 +84,7 @@ small {
   font-weight: 400;
 }
 
-.has-video #label {
+.has-file #label {
   color: var(--on-yellow);
   font-size: 32px;
   font-variant-numeric: tabular-nums;
