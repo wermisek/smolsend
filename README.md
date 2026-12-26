@@ -1,3 +1,5 @@
+<img src="docs/logo.png" width="96" alt="">
+
 # smolsend
 
 You have a great clip, you drop it on Discord, and it's too big. Annoying.
