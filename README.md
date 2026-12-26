@@ -10,7 +10,23 @@ So I'm making a small app for that. Drop the file in, pick where you're sending 
 
 Everything happens on your computer, nothing gets uploaded.
 
-It's still early. It does videos, photos and audio, but you have to build it yourself for now. Normal downloads are next. iPhone HEIC photos don't work yet.
+It does videos, photos and audio. It's still early, and iPhone HEIC photos don't work yet.
+
+## Download
+
+- [Windows](https://github.com/wermisek/smolsend/releases/latest/download/smolsend-windows.exe)
+- Mac with an [Apple chip](https://github.com/wermisek/smolsend/releases/latest/download/smolsend-mac.dmg) or [Intel](https://github.com/wermisek/smolsend/releases/latest/download/smolsend-mac-intel.dmg)
+- Linux as an [AppImage](https://github.com/wermisek/smolsend/releases/latest/download/smolsend-linux.AppImage) or a [deb](https://github.com/wermisek/smolsend/releases/latest/download/smolsend-linux.deb)
+
+Nothing else to install.
+
+### It says the app is not safe
+
+Windows and macOS warn about apps from people who don't pay them for a certificate, and I don't.
+
+On Windows click "More info", then "Run anyway". On a Mac try to open it once, then go to System Settings, Privacy & Security, and click "Open Anyway" at the bottom.
+
+If you'd rather not, you can build it yourself, see below.
 
 ## Where it fits
 
@@ -30,7 +46,7 @@ Audio comes out as MP3. The title and artist stay, the cover doesn't.
 
 Phones like to save where you were when you filmed or took a photo. The copy doesn't have that.
 
-## Try it
+## Build it yourself
 
 You need [Rust](https://rustup.rs), [Node](https://nodejs.org), [ffmpeg](https://ffmpeg.org) and whatever [Tauri needs](https://tauri.app/start/prerequisites/) on your system. Then:
 
@@ -39,4 +55,6 @@ npm install
 npm run tauri dev
 ```
 
-MIT license, do what you want with it.
+The downloads come with a small ffmpeg, made by [this script](scripts/build-ffmpeg.sh).
+
+MIT license, do what you want with it. The ffmpeg inside the downloads is GPL, its source is next to them on the [releases page](https://github.com/wermisek/smolsend/releases).
