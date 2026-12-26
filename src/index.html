@@ -7,6 +7,17 @@
     <script type="module" src="main.js"></script>
   </head>
   <body>
-    <h1>smolsend</h1>
+    <button id="stage" type="button">
+      <span id="box"></span>
+      <span id="label">Drop a video here<small>or click to choose one</small></span>
+    </button>
+    <p id="name">Your file never leaves this computer.</p>
+
+    <fieldset id="targets">
+      <legend>Where are you sending it?</legend>
+    </fieldset>
+
+    <button id="go" type="button" disabled>Shrink</button>
+    <p id="message" role="status"></p>
   </body>
 </html>
