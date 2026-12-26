@@ -36,11 +36,11 @@ function render() {
   $("stage").disabled = working;
   $("targets").disabled = working;
 
-  $("go").disabled = !video || working || (fits && !result);
+  $("go").disabled = !video || (fits && !result);
   $("go").textContent = result
     ? "Show in folder"
     : working
-      ? "Shrinking"
+      ? "Cancel"
       : fits
         ? `Already fits on ${target.name}`
         : `Shrink to ${megabytes(target.limit)}`;
@@ -102,7 +102,11 @@ for (const option of targets) {
 $("stage").addEventListener("click", async () => {
   choose(await open({ filters: [{ name: "Video", extensions: VIDEO_TYPES }] }));
 });
-$("go").addEventListener("click", () => (result ? revealItemInDir(result.path) : shrink()));
+$("go").addEventListener("click", () => {
+  if (result) revealItemInDir(result.path);
+  else if (progress !== null) invoke("cancel");
+  else shrink();
+});
 
 getCurrentWebview().onDragDropEvent(({ payload }) => {
   document.body.classList.toggle("dragging", payload.type === "enter" || payload.type === "over");

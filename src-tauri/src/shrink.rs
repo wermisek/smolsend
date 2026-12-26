@@ -2,7 +2,8 @@
 
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
 use std::{fs, thread};
 
 use serde::Serialize;
@@ -27,6 +28,26 @@ pub struct Video {
 pub struct Shrunk {
     path: PathBuf,
     size: u64,
+}
+
+/// The ffmpeg that is running right now, so it can be stopped from outside.
+#[derive(Default)]
+pub struct Job(Mutex<State>);
+
+#[derive(Default)]
+struct State {
+    child: Option<Child>,
+    cancelled: bool,
+}
+
+impl Job {
+    pub fn cancel(&self) {
+        let mut state = self.0.lock().unwrap();
+        state.cancelled = true;
+        if let Some(child) = &mut state.child {
+            let _ = child.kill();
+        }
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -113,7 +134,13 @@ fn plan(video: &Video, limit: u64) -> Option<Plan> {
     })
 }
 
-pub fn shrink(path: &Path, limit: u64, progress: impl Fn(f64)) -> Result<Shrunk, String> {
+pub fn shrink(
+    job: &Job,
+    path: &Path,
+    limit: u64,
+    progress: impl Fn(f64),
+) -> Result<Shrunk, String> {
+    job.0.lock().unwrap().cancelled = false;
     let video = probe(path)?;
     if video.size <= limit {
         return Err("This video is already small enough.".into());
@@ -122,7 +149,7 @@ pub fn shrink(path: &Path, limit: u64, progress: impl Fn(f64)) -> Result<Shrunk,
 
     let output = free_name(path);
     let log = std::env::temp_dir().join(format!("smolsend-{}", std::process::id()));
-    let result = encode(path, &output, &log, &video, plan, limit, progress);
+    let result = encode(job, path, &output, &log, &video, plan, limit, progress);
 
     for end in ["-0.log", "-0.log.mbtree"] {
         let _ = fs::remove_file(format!("{}{end}", log.display()));
@@ -134,7 +161,9 @@ pub fn shrink(path: &Path, limit: u64, progress: impl Fn(f64)) -> Result<Shrunk,
 }
 
 /// Two passes: the first one finds the hard scenes, the second one spends more bits on them.
+#[allow(clippy::too_many_arguments)]
 fn encode(
+    job: &Job,
     input: &Path,
     output: &Path,
     log: &Path,
@@ -165,7 +194,9 @@ fn encode(
 
     let mut first = pass("1", plan.video_bitrate);
     first.args(["-an", "-f", "null", "-"]);
-    run(first, |seconds| progress(seconds / video.seconds * 0.4))?;
+    run(job, first, |seconds| {
+        progress(seconds / video.seconds * 0.4)
+    })?;
 
     for _ in 0..3 {
         let mut second = pass("2", plan.video_bitrate);
@@ -178,7 +209,7 @@ fn encode(
                 "+faststart",
             ])
             .arg(output);
-        run(second, |seconds| {
+        run(job, second, |seconds| {
             progress(0.4 + seconds / video.seconds * 0.6)
         })?;
 
@@ -192,7 +223,11 @@ fn encode(
 }
 
 /// Runs ffmpeg and reports how many seconds of video are done.
-fn run(mut command: Command, progress: impl Fn(f64)) -> Result<(), String> {
+fn run(job: &Job, mut command: Command, progress: impl Fn(f64)) -> Result<(), String> {
+    let mut state = job.0.lock().unwrap();
+    if state.cancelled {
+        return Err("Cancelled.".into());
+    }
     let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -206,17 +241,23 @@ fn run(mut command: Command, progress: impl Fn(f64)) -> Result<(), String> {
         let _ = stderr.read_to_string(&mut text);
         text
     });
-    for line in BufReader::new(child.stdout.take().unwrap())
-        .lines()
-        .map_while(Result::ok)
-    {
+    let stdout = child.stdout.take().unwrap();
+    state.child = Some(child);
+    drop(state);
+
+    for line in BufReader::new(stdout).lines().map_while(Result::ok) {
         if let Some(Ok(microseconds)) = line.strip_prefix("out_time_us=").map(str::parse::<f64>) {
             progress(microseconds / 1e6);
         }
     }
 
+    let mut state = job.0.lock().unwrap();
+    let mut child = state.child.take().unwrap();
     if child.wait().map_err(|e| e.to_string())?.success() {
         return Ok(());
+    }
+    if state.cancelled {
+        return Err("Cancelled.".into());
     }
     let errors = errors.join().unwrap_or_default();
     Err(format!(
@@ -327,8 +368,9 @@ mod tests {
 
         let limit = 1_000_000;
         assert!(probe(&input).unwrap().size > limit);
-        let first = shrink(&input, limit, |_| {}).unwrap();
-        let second = shrink(&input, limit, |_| {}).unwrap();
+        let job = Job::default();
+        let first = shrink(&job, &input, limit, |_| {}).unwrap();
+        let second = shrink(&job, &input, limit, |_| {}).unwrap();
         assert!(
             first.size <= limit && first.size > limit / 2,
             "{} bytes",
@@ -339,7 +381,18 @@ mod tests {
         let after = probe(&first.path).unwrap();
         assert!((after.seconds - 5.0).abs() < 0.2);
         assert!(after.has_audio);
-        assert!(shrink(&first.path, limit, |_| {}).is_err());
+        assert!(shrink(&job, &first.path, limit, |_| {}).is_err());
+
+        // Stopping halfway leaves nothing behind.
+        let files = || fs::read_dir(&folder).unwrap().count();
+        let before = files();
+        let stopped = shrink(&job, &input, limit, |done| {
+            if done > 0.5 {
+                job.cancel();
+            }
+        });
+        assert_eq!(stopped.unwrap_err(), "Cancelled.");
+        assert_eq!(files(), before);
         fs::remove_dir_all(folder).unwrap();
     }
 }

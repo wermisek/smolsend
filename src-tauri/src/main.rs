@@ -5,8 +5,9 @@ mod shrink;
 
 use std::path::PathBuf;
 
-use shrink::{Shrunk, Video};
+use shrink::{Job, Shrunk, Video};
 use tauri::ipc::Channel;
+use tauri::{Manager, RunEvent, State};
 
 #[tauri::command(async)]
 fn probe(path: PathBuf) -> Result<Video, String> {
@@ -14,17 +15,34 @@ fn probe(path: PathBuf) -> Result<Video, String> {
 }
 
 #[tauri::command(async)]
-fn shrink(path: PathBuf, limit: u64, progress: Channel<f64>) -> Result<Shrunk, String> {
-    shrink::shrink(&path, limit, |done| {
+fn shrink(
+    job: State<Job>,
+    path: PathBuf,
+    limit: u64,
+    progress: Channel<f64>,
+) -> Result<Shrunk, String> {
+    shrink::shrink(&job, &path, limit, |done| {
         let _ = progress.send(done);
     })
 }
 
+#[tauri::command]
+fn cancel(job: State<Job>) {
+    job.cancel();
+}
+
 fn main() {
     tauri::Builder::default()
+        .manage(Job::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![probe, shrink])
-        .run(tauri::generate_context!())
-        .expect("could not start smolsend");
+        .invoke_handler(tauri::generate_handler![probe, shrink, cancel])
+        .build(tauri::generate_context!())
+        .expect("could not start smolsend")
+        .run(|app, event| {
+            // Closing the window mid-way should not leave ffmpeg running.
+            if let RunEvent::Exit = event {
+                app.state::<Job>().cancel();
+            }
+        });
 }
