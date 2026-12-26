@@ -7,6 +7,7 @@ const { getCurrentWebview } = window.__TAURI__.webview;
 
 const VIDEO_TYPES = ["mp4", "mov", "mkv", "webm", "avi", "m4v", "wmv", "flv", "mpg", "mpeg", "ts", "3gp"];
 const PHOTO_TYPES = ["jpg", "jpeg", "png", "webp", "gif", "bmp", "tif", "tiff"];
+const AUDIO_TYPES = ["mp3", "wav", "flac", "m4a", "aac", "ogg", "opus", "wma", "aif", "aiff"];
 
 const $ = (id) => document.getElementById(id);
 
@@ -101,7 +102,7 @@ for (const option of targets) {
 }
 
 $("stage").addEventListener("click", async () => {
-  choose(await open({ filters: [{ name: "Videos and photos", extensions: [...VIDEO_TYPES, ...PHOTO_TYPES] }] }));
+  choose(await open({ filters: [{ name: "Videos, photos and audio", extensions: [...VIDEO_TYPES, ...PHOTO_TYPES, ...AUDIO_TYPES] }] }));
 });
 $("go").addEventListener("click", () => {
   if (result) revealItemInDir(result.path);

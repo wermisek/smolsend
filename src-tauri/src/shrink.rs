@@ -1,4 +1,4 @@
-//! Fits a video or a photo under a size limit with ffmpeg.
+//! Fits a video, photo or sound under a size limit with ffmpeg.
 
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -14,10 +14,25 @@ const MIN_VIDEO_BITRATE: f64 = 80_000.0;
 /// Bits per pixel x264 needs before blocks become obvious.
 const BITS_PER_PIXEL: f64 = 0.04;
 
+/// Bitrates mp3 has, in kbit/s.
+const MP3_BITRATES: [u32; 16] = [
+    320, 256, 224, 192, 160, 128, 112, 96, 80, 64, 56, 48, 40, 32, 24, 16,
+];
+
+/// Phones save where a video or a recording was made, the copy should not.
+const NO_LOCATION: [&str; 4] = ["-metadata", "location=", "-metadata", "location-eng="];
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+enum Kind {
+    Video,
+    Photo,
+    Audio,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Media {
     size: u64,
-    is_photo: bool,
+    kind: Kind,
     seconds: f64,
     width: u32,
     height: u32,
@@ -87,14 +102,18 @@ pub fn probe(path: &Path) -> Result<Media, String> {
     // Photos open as "png_pipe", "webp_pipe" and so on, except for jpg which is "image2".
     let format = info["format"]["format_name"].as_str().unwrap_or_default();
     let is_photo = format == "image2" || format.ends_with("_pipe");
-    let seconds = if is_photo { Some(0.0) } else { seconds };
-    let (Some(video), Some(seconds)) = (video, seconds) else {
-        return Err("This doesn't look like a video or a photo.".into());
+    let has_audio = streams.iter().any(|s| s["codec_type"] == "audio");
+    let (kind, seconds) = match (video, seconds) {
+        (Some(_), _) if is_photo => (Kind::Photo, 0.0),
+        (Some(_), Some(seconds)) => (Kind::Video, seconds),
+        (None, Some(seconds)) if has_audio => (Kind::Audio, seconds),
+        _ => return Err("This doesn't look like a video, photo or sound.".into()),
     };
+    let video = video.unwrap_or(&Value::Null);
 
     Ok(Media {
         size: fs::metadata(path).map_err(|e| e.to_string())?.len(),
-        is_photo,
+        kind,
         seconds,
         width: video["width"].as_u64().unwrap_or(0) as u32,
         height: video["height"].as_u64().unwrap_or(0) as u32,
@@ -102,7 +121,7 @@ pub fn probe(path: &Path) -> Result<Media, String> {
             .as_str()
             .and_then(parse_fraction)
             .unwrap_or(30.0),
-        has_audio: streams.iter().any(|s| s["codec_type"] == "audio"),
+        has_audio,
     })
 }
 
@@ -151,8 +170,10 @@ pub fn shrink(
     if video.size <= limit {
         return Err("This file is already small enough.".into());
     }
-    if video.is_photo {
-        return shrink_photo(job, path, &video, limit, progress);
+    match video.kind {
+        Kind::Video => {}
+        Kind::Photo => return shrink_photo(job, path, &video, limit, progress),
+        Kind::Audio => return shrink_audio(job, path, video.seconds, limit, progress),
     }
     let plan = plan(&video, limit).ok_or("This video is too long to fit. Try cutting it first.")?;
 
@@ -160,7 +181,12 @@ pub fn shrink(
     let log = std::env::temp_dir().join(format!("smolsend-{}", std::process::id()));
     let result = encode(job, path, &output, &log, &video, plan, limit, progress);
 
-    for end in ["-0.log", "-0.log.mbtree"] {
+    for end in [
+        "-0.log",
+        "-0.log.mbtree",
+        "-0.log.temp",
+        "-0.log.mbtree.temp",
+    ] {
         let _ = fs::remove_file(format!("{}{end}", log.display()));
     }
     if result.is_err() {
@@ -211,6 +237,48 @@ fn shrink_photo(
             .args(["-pix_fmt", pixels, option, &quality.to_string()])
             .arg(&output);
         let size = run(job, command, |_| {})
+            .and_then(|()| fs::metadata(&output).map_err(|e| e.to_string()));
+        match size {
+            Ok(file) if file.len() > limit => continue,
+            Ok(file) => result = Ok(file.len()),
+            Err(error) => result = Err(error),
+        }
+        break;
+    }
+    if result.is_err() {
+        let _ = fs::remove_file(&output);
+    }
+    result.map(|size| Shrunk { path: output, size })
+}
+
+/// Makes an mp3, since that one plays everywhere. The cover is left out, title and artist stay.
+fn shrink_audio(
+    job: &Job,
+    input: &Path,
+    seconds: f64,
+    limit: u64,
+    progress: impl Fn(f64),
+) -> Result<Shrunk, String> {
+    let room = limit as f64 * 8.0 * 0.99 / seconds / 1000.0;
+    let output = free_name(input, "mp3");
+    let mut result = Err("This is too long to fit. Try cutting it first.".into());
+
+    // The first one nearly always fits, the rest are for files that lie about their length.
+    for bitrate in MP3_BITRATES.into_iter().filter(|&b| f64::from(b) <= room) {
+        // At low bitrates one clean channel sounds better than two bad ones.
+        let channels = if bitrate < 64 { "1" } else { "2" };
+        let mut command = tool("ffmpeg");
+        command
+            .args(["-v", "error", "-nostdin", "-y", "-progress", "pipe:1", "-i"])
+            .arg(input)
+            .args(["-map", "0:a:0", "-c:a", "libmp3lame", "-ac", channels])
+            .args(["-b:a", &format!("{bitrate}k")])
+            .args(NO_LOCATION);
+        if bitrate < 32 {
+            command.args(["-ar", "24000"]);
+        }
+        command.arg(&output);
+        let size = run(job, command, |done| progress(done / seconds))
             .and_then(|()| fs::metadata(&output).map_err(|e| e.to_string()));
         match size {
             Ok(file) if file.len() > limit => continue,
@@ -284,6 +352,7 @@ fn encode(
         let mut second = pass("2", plan.video_bitrate);
         second
             .args(["-map", "0:a:0?", "-c:a", "aac", "-ac", "2"])
+            .args(NO_LOCATION)
             .args([
                 "-b:a",
                 &format!("{:.0}", plan.audio_bitrate),
@@ -387,7 +456,7 @@ mod tests {
     fn full_hd(seconds: f64) -> Media {
         Media {
             size: 60_000_000,
-            is_photo: false,
+            kind: Kind::Video,
             seconds,
             width: 1920,
             height: 1080,
@@ -445,7 +514,7 @@ mod tests {
                     small.size <= limit && small.size == fs::metadata(&small.path).unwrap().len()
                 );
                 let after = probe(&small.path).unwrap();
-                assert!(after.is_photo);
+                assert_eq!(after.kind, Kind::Photo);
                 assert_eq!(after.width == 800, full_size, "{} wide", after.width);
                 assert_eq!(is_transparent(&small.path).unwrap(), extension == "webp");
             }
@@ -453,6 +522,64 @@ mod tests {
             assert!(shrink(&job, &input, 100, |_| {}).is_err());
             assert_eq!(fs::read_dir(&folder).unwrap().count(), before);
         }
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn shrinks_sound_even_with_a_cover() {
+        let folder = std::env::temp_dir().join(format!("smolsend-sound-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let cover = folder.join("cover.png");
+        let input = folder.join("song.flac");
+        let ffmpeg = |args: &[&str], output: &Path| {
+            let status = tool("ffmpeg")
+                .args(["-v", "error", "-y"])
+                .args(args)
+                .arg(output)
+                .status();
+            assert!(status.unwrap().success());
+        };
+        ffmpeg(
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "color=red:s=64x64",
+                "-frames:v",
+                "1",
+                "-update",
+                "1",
+            ],
+            &cover,
+        );
+        let sound = [
+            "-f",
+            "lavfi",
+            "-i",
+            "anoisesrc=d=60",
+            "-i",
+            cover.to_str().unwrap(),
+        ];
+        let layout = ["-map", "0", "-map", "1", "-disposition:v", "attached_pic"];
+        ffmpeg(&[&sound[..], &layout[..]].concat(), &input);
+
+        let job = Job::default();
+        // Room for 160, 40 and 16 kbit/s.
+        for limit in [1_300_000, 320_000, 130_000] {
+            let small = shrink(&job, &input, limit, |_| {}).unwrap();
+            assert_eq!(small.path.extension().unwrap(), "mp3");
+            assert!(
+                small.size <= limit && small.size > limit * 3 / 4,
+                "{} bytes",
+                small.size
+            );
+            let after = probe(&small.path).unwrap();
+            assert_eq!(after.kind, Kind::Audio);
+            assert!((after.seconds - 60.0).abs() < 0.2);
+        }
+        let before = fs::read_dir(&folder).unwrap().count();
+        assert!(shrink(&job, &input, 50_000, |_| {}).is_err());
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), before);
         fs::remove_dir_all(folder).unwrap();
     }
 
@@ -481,6 +608,7 @@ mod tests {
                 "-preset",
                 "ultrafast",
             ])
+            .args(["-metadata", "location=+52.2300+021.0100/"])
             .arg(&input)
             .status()
             .unwrap();
@@ -497,6 +625,12 @@ mod tests {
             first.size
         );
         assert_ne!(first.path, second.path);
+
+        let has_location = |path: &Path| {
+            let bytes = fs::read(path).unwrap();
+            bytes.windows(4).any(|part| part == b"loci")
+        };
+        assert!(has_location(&input) && !has_location(&first.path));
 
         let after = probe(&first.path).unwrap();
         assert!((after.seconds - 5.0).abs() < 0.2);
