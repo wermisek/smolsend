@@ -1,6 +1,6 @@
 [package]
 name = "smolsend"
-version = "0.1.0"
+version = "0.2.0"
 description = "Makes files small enough to send"
 authors = ["wermis"]
 license = "MIT"
