@@ -4,7 +4,7 @@
 
 You have a great clip, you drop it on Discord, and it's too big. Annoying.
 
-So I'm making a small app for that. Drop the file in, pick where you're sending it, and you get a copy that fits.
+So I'm making a small app for that. Drop the file in, pick where you're sending it, and you get a copy that fits. Hit Copy and paste it straight into the chat.
 
 ![A 61.4 MB video on the left, the same video at 19.4 MB on the right](docs/app.png)
 

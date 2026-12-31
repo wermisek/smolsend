@@ -46,6 +46,7 @@ function render() {
       : fits
         ? `Already fits on ${target.name}`
         : `Shrink to ${megabytes(target.limit)}`;
+  $("copy").hidden = !result;
 }
 
 async function choose(path) {
@@ -108,6 +109,14 @@ $("go").addEventListener("click", () => {
   if (result) revealItemInDir(result.path);
   else if (progress !== null) invoke("cancel");
   else shrink();
+});
+$("copy").addEventListener("click", async () => {
+  try {
+    await invoke("copy", { path: result.path });
+    $("message").textContent = "Copied. Now paste it in the chat.";
+  } catch (error) {
+    $("message").textContent = error;
+  }
 });
 
 getCurrentWebview().onDragDropEvent(({ payload }) => {

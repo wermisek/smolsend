@@ -135,17 +135,29 @@ legend {
   accent-color: var(--ink);
 }
 
-#go {
+#actions {
+  display: flex;
+  gap: 8px;
   margin-top: 16px;
-  padding: 13px;
-  border: 0;
+}
+
+#actions button {
+  flex: 1;
+  padding: 11px;
+  border: 2px solid var(--ink);
   border-radius: 12px;
   background: var(--ink);
   color: var(--paper);
   font-weight: 600;
 }
 
+#go:has(+ #copy:not([hidden])) {
+  background: none;
+  color: var(--ink);
+}
+
 #go:disabled {
+  border-color: var(--line);
   background: var(--line);
   color: var(--quiet);
 }
